@@ -2,7 +2,7 @@
 # File-only GPT assembly. No loop devices, host block devices or firmware calls.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dnf -y install gdisk dosfstools e2fsprogs mtools gzip file python3 cpio
+dnf -y install gdisk dosfstools e2fsprogs mtools xz file python3 cpio
 mkdir -p work/live/LiveOS
 mv out/squashfs.img work/live/LiveOS/
 file out/BOOTAA64.EFI | grep -Ei 'aarch64|arm64'
@@ -28,8 +28,8 @@ mkfs.ext4 -q -F -b 4096 -m0 -L SL7LIVE -d work/live \
     -E offset=806354944,nodiscard "$img" "$((size * 256))"
 sgdisk -v "$img"
 python3 tests/image.py "$img"
-gzip -1c "$img" > out/romulus-f45.img.gz
-gzip -t out/romulus-f45.img.gz
+xz -6 -T2 -c "$img" > out/romulus-f45.img.xz
+xz -t out/romulus-f45.img.xz
 cd out
-sha256sum romulus-f45.img.gz aarch64/*.rpm > SHA256SUMS
+sha256sum romulus-f45.img.xz aarch64/*.rpm > SHA256SUMS
 cat SHA256SUMS

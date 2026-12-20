@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       draft:
-        description: Save split image and RPMs in a new unpublished draft release
+        description: Save image and RPMs in a new unpublished draft release
         type: boolean
         default: false
 permissions: {}
@@ -41,16 +41,26 @@ jobs:
           set -euo pipefail
           cd out
           # Refuse to upload unexpected symlinks or oversized outputs.
-          for f in romulus-f45.img.gz aarch64/*.rpm sources.txt kernel.config board.dts packages.txt SHA256SUMS; do
+          image=romulus-f45.img.xz
+          assets=(aarch64/*.rpm sources.txt kernel.config board.dts packages.txt SHA256SUMS)
+          for f in "$image" "${assets[@]}"; do
             [[ -f $f && ! -L $f ]]
           done
-          [[ $(stat -c %s romulus-f45.img.gz) -lt 8589934592 ]]
+          size=$(stat -c %s "$image")
+          (( size > 0 && size < 8589934592 ))
           sha256sum -c SHA256SUMS
-          split -d -b 1500M romulus-f45.img.gz romulus-f45.img.gz.part-
-          for f in romulus-f45.img.gz.part-* aarch64/*.rpm sources.txt kernel.config board.dts packages.txt SHA256SUMS; do
-            [[ $(stat -c %s "$f") -lt 2147483648 ]]
+          # GitHub requires each release asset to be strictly smaller than 2 GiB.
+          limit=2147483648
+          if (( size >= limit )); then
+            split -d -b 2000M "$image" "$image.part-"
+            assets=("$image".part-* "${assets[@]}")
+          else
+            assets=("$image" "${assets[@]}")
+          fi
+          for f in "${assets[@]}"; do
+            [[ -f $f && ! -L $f && $(stat -c %s "$f") -lt $limit ]]
           done
           gh release create "romulus-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --draft --target "$GITHUB_SHA" --title "Experimental Romulus13 $GITHUB_RUN_ID" \
             --notes "Unverified development build. Keep private pending hardware testing and license review." \
-            romulus-f45.img.gz.part-* aarch64/*.rpm sources.txt kernel.config board.dts packages.txt SHA256SUMS
+            "${assets[@]}"

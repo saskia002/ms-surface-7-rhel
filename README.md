@@ -26,7 +26,7 @@ If `private\romulus.cpio` and `private\manifest.csv` already exist, run only the
 
 ### GitHub Actions
 
-Once the workflow is on the default branch, open **Actions → Fedora 45 Romulus13 → Run workflow** on main. Leave the checkbox clear for a build-only test. To download a successful build, select **Save split image and RPMs in a new unpublished draft release** before starting. Open Releases as a repository maintainer and download the draft assets. A test-only run discards its output.
+Once the workflow is on the default branch, open **Actions → Fedora 45 Romulus13 → Run workflow** on main. Leave the checkbox clear for a build-only test. To download a successful build, select **Save image and RPMs in a new unpublished draft release** before starting. Open Releases as a repository maintainer and download the draft assets. A test-only run discards its output.
 
 The workflow accepts manual runs on this public repository only, uses the standard `ubuntu-24.04-arm` runner, serializes runs and stops after 300 minutes. It uses no Actions cache or artifact uploads. The optional draft uses 1500 MiB parts and checks the per-file limit. It does not publish a release. Review firmware redistribution rights and corresponding kernel source obligations before distributing builds. See [GitHub billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) and [release limits](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github).
 
@@ -38,21 +38,21 @@ Use a native ARM64 Linux machine with Docker, Internet access and ample scratch 
 bash build.sh
 ```
 
-The three containers build the kernel and iptsd RPMs, compose Fedora with DNF and dracut, then assemble and verify a GPT disk image. The output includes `out/romulus-f45.img.gz`, `SHA256SUMS`, package lists, resolved kernel configuration, board DTS and source revisions. Fedora repositories and the container tag move over time. The kernel and iptsd commits are pinned.
+The three containers build the kernel and iptsd RPMs, compose Fedora with DNF and dracut, then assemble and verify a GPT disk image. The output includes `out/romulus-f45.img.xz`, `SHA256SUMS`, package lists, resolved kernel configuration, board DTS and source revisions. Fedora repositories and the container tag move over time. The kernel and iptsd commits are pinned.
 
 ## 3. Personalize the image
 
-Place all `romulus-f45.img.gz.part-00`, `.part-01`, etc. files and `SHA256SUMS` directly under `out/`. A local build can use the unsplit gzip instead. Do not mix builds. Leave space for the compressed download plus up to 8 GiB for the raw image. From the repository root run
+Download `romulus-f45.img.xz` and `SHA256SUMS` into `out/`. Only images of 2 GiB or more are split for GitHub Releases. In that case download every numbered part (`.part-00`, `.part-01`, etc.) instead of the single archive. Do not unpack or join them manually. Older gzip releases are also supported. Do not mix builds. Leave space for the compressed download plus up to 8 GiB for the raw image. From the repository root run
 
 ```powershell
 py -3 windows\prepare_image.py
 ```
 
-The program streams the parts into a new regular file, verifies the compressed checksum, checks both GPT copies and locates a preallocated 48 MiB FAT file. It inserts the verified firmware archive there, reads it back and writes **`private/romulus-f45.img`**. No USB device is opened. A failed run can leave a `.partial` file. Inspect and move that file before retrying. Checksums detect damaged downloads. Obtain the manifest from a trusted build.
+The program streams the archive or its parts into a new regular file, verifies the compressed checksum, checks both GPT copies and locates a preallocated 48 MiB FAT file. It inserts the verified firmware archive there, reads it back and writes **`private/romulus-f45.img`**. No USB device is opened. A failed run can leave a `.partial` file. Inspect and move that file before retrying. Checksums detect damaged downloads. Obtain the manifest from a trusted build.
 
 ## 4. Live boot
 
-1. Back up your files and ensure you have your Windows recovery key. Only after deciding to erase a spare USB drive, use a raw image writer such as Fedora Media Writer's custom image mode to write the **personalized .img** to that drive. Check the drive model and capacity. Decline any Windows prompt to format the Linux partition.
+1. Back up your files and ensure you have your Windows recovery key. Only after deciding to erase a spare USB drive, open [Rufus](https://rufus.ie/) for Windows ARM64. Under **Device**, verify the USB drive model and capacity. Click **SELECT** and choose **`private/romulus-f45.img`** with your firmware. Click **START** and choose **DD Image mode** if prompted. This overwrites the selected drive. Decline any Windows prompt to format the Linux partition.
 2. Use a separate USB keyboard and mouse for first boot and have a USB Ethernet adapter available. The built-in keyboard may not operate in GRUB. The default entry starts after six seconds.
 3. The included GRUB and kernel are unsigned. Standard Secure Boot policy can reject them. This project neither changes UEFI settings nor enrolls keys. If your device requires signed media, stop here until you have a separately approved boot policy or signing setup. Use the Surface one-time USB boot option when available. See [Microsoft USB boot guidance](https://support.microsoft.com/en-us/surface/boot-surface-from-a-usb-device-1207913c-b179-9c07-7936-2a54e8c1f5ad).
 4. GRUB loads the ARM64 Image, Plus DTB, live initramfs and private archive. Try Basic graphics if the panel goes blank or Verbose boot for early diagnostics. The second partition contains `LiveOS/squashfs.img` with a temporary writable overlay. The live-only service creates an automatic local login with passwordless sudo and masks sleep in memory. Treat the live system as physically accessible to anyone.

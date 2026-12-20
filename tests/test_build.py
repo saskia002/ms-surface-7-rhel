@@ -1,5 +1,6 @@
 import tempfile
 import gzip
+import lzma
 import hashlib
 import io
 import struct
@@ -14,7 +15,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from kernel import check, prepare, wifi
 from firmware import verify
 from image import check as check_image
-from windows.prepare_image import decompress, NAME
+from windows.prepare_image import decompress, NAME, LEGACY
 
 
 class RomulusTests(unittest.TestCase):
@@ -106,19 +107,39 @@ class RomulusTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_image(path)
 
-    def test_split_stream(self):
+    def test_image_downloads(self):
         data = b"example payload" * 500000
-        compressed = gzip.compress(data)
-        (self.d / "SHA256SUMS").write_text(hashlib.sha256(compressed).hexdigest() + "  " + NAME)
-        middle = len(compressed) // 2
-        (self.d / (NAME + ".part-00")).write_bytes(compressed[:middle])
-        (self.d / (NAME + ".part-01")).write_bytes(compressed[middle:])
-        output = io.BytesIO()
-        decompress(self.d, output)
-        self.assertEqual(output.getvalue(), data)
-        (self.d / (NAME + ".part-01")).write_bytes(compressed[middle:-1])
-        with self.assertRaises(ValueError):
-            decompress(self.d, io.BytesIO())
+        for name, compress in [(NAME, lzma.compress), (LEGACY, gzip.compress)]:
+            with self.subTest(name=name):
+                compressed = compress(data)
+                sums = self.d / "SHA256SUMS"
+                sums.write_text(hashlib.sha256(compressed).hexdigest() + "  " + name)
+                archive = self.d / name
+                archive.write_bytes(compressed)
+                output = io.BytesIO()
+                decompress(self.d, output)
+                self.assertEqual(output.getvalue(), data)
+                middle = len(compressed) // 2
+                first = self.d / (name + ".part-00")
+                second = self.d / (name + ".part-01")
+                second.write_bytes(compressed[middle:])
+                with self.assertRaises(ValueError):
+                    decompress(self.d, io.BytesIO())
+                archive.unlink()
+                with self.assertRaises(ValueError):
+                    decompress(self.d, io.BytesIO())
+                first.write_bytes(compressed[:middle])
+                output = io.BytesIO()
+                decompress(self.d, output)
+                self.assertEqual(output.getvalue(), data)
+                for tail in (compressed[middle:-1], compressed[middle:] + b"x"):
+                    second.write_bytes(tail)
+                    with self.assertRaises(ValueError):
+                        decompress(self.d, io.BytesIO())
+                second.write_bytes(compressed[middle:])
+                sums.write_text("0" * 64 + "  " + name)
+                with self.assertRaises(ValueError):
+                    decompress(self.d, io.BytesIO())
 
     def test_gpt_and_fat(self):
         # A sparse synthetic disk containing just the fields read by the verifier.
