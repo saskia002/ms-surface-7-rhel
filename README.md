@@ -4,6 +4,12 @@ Experimental Fedora 45 Workstation remix for **model 2036, X1P-64-100, 13.8-inch
 
 **No end-to-end build or Surface boot has been confirmed yet.** This is an unsigned development image with a custom offline installer. Keep Windows and recovery media. Test the live environment first. [Hardware matrix and source notes](docs/hardware.md) · [Manual workflow](https://github.com/saskia002/ms-surface-7-rhel/actions)
 
+## License
+
+Unless a file states otherwise, this project's original code, scripts, configuration and documentation are licensed under the [GNU General Public License, version 2 only](LICENSE) (`GPL-2.0-only`).
+
+Third-party components retain their own licenses. This includes Linux and its syscall exception, upstream Device Tree sources, iptsd and Fedora packages. The project license grants no permission to redistribute proprietary firmware. Keep personalized images private.
+
 ## 1. Prepare private firmware in Windows
 
 Use PowerShell from the repository root on the original laptop. The exporter checks the SKU and reads the DriverStore without changing drivers. It selects a single INF version per package by driver date and version. Administrative access should not normally be necessary.
