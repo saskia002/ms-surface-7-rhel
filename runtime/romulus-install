@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Deploy only to two pre-mounted, empty filesystems on a dedicated disk.
+set -euo pipefail
+root=/mnt/romulus
+esp=/mnt/romulus-esp
+source_image=/run/initramfs/live/LiveOS/squashfs.img
+die() { echo "$*" >&2; exit 1; }
+[[ $EUID == 0 && -f $source_image && ! -f /etc/romulus-installed ]] || die 'Run from the live session with sudo'
+grep -qx 'microsoft,romulus13-x1p64100' < <(tr '\0' '\n' </proc/device-tree/compatible) || die 'Wrong model'
+[[ ${1:-} =~ ^[a-z][a-z0-9_]{0,29}$ && $1 != liveuser ]] || die 'Usage: romulus-install username'
+for target in "$root" "$esp"; do
+    [[ $(realpath "$target") == "$target" ]] && mountpoint -q "$target" || die "Mount $target first"
+    [[ -z $(find "$target" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit) ]] || die "$target is not empty"
+    [[ $(findmnt -Rno TARGET "$target" | wc -l) == 1 ]] || die 'Nested mount'
+done
+[[ $(findmnt -no FSTYPE "$root") == ext4 && $(findmnt -no FSTYPE "$esp") == vfat ]] || die 'Expected ext4 and FAT'
+rdev=$(findmnt -no SOURCE "$root")
+edev=$(findmnt -no SOURCE "$esp")
+disk=$(lsblk -ndo PKNAME "$rdev")
+[[ -n $disk && $disk == "$(lsblk -ndo PKNAME "$edev")" ]] || die 'Use a single dedicated disk'
+[[ $(lsblk -ndo TYPE "$rdev") == part && $(lsblk -ndo TYPE "$edev") == part ]] || die 'Use plain partitions'
+[[ $(lsblk -ndo PARTTYPE "$edev") == c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]] || die 'Expected GPT EFI system partition'
+[[ $(lsblk -nr -o TYPE "/dev/$disk" | grep -cx part) == 2 ]] || die 'Disk must have only the two target partitions'
+[[ $(df -B1 --output=avail "$root" | tail -1) -gt 21474836480 ]] || die 'Need 20 GiB free'
+uuid=$(findmnt -no UUID "$root")
+fat=$(findmnt -no UUID "$esp")
+[[ $uuid =~ ^[a-fA-F0-9-]{36}$ && $fat =~ ^[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}$ ]] || die 'Missing UUID'
+lsblk -o NAME,MODEL,SIZE,FSTYPE,MOUNTPOINTS "/dev/$disk"
+read -r -p "Type INSTALL $disk to populate $rdev and $edev: " confirm
+[[ $confirm == "INSTALL $disk" ]] || die 'Cancelled'
+unsquashfs -f -d "$root" "$source_image"
+mkdir -p "$root/boot/efi"
+printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$uuid" "$fat" > "$root/etc/fstab"
+echo "$uuid" > "$root/etc/romulus-installed"
+fw=/usr/lib/firmware/updates/qcom/x1e80100/microsoft
+if [[ -f $fw/qcadsp8380.mbn ]]; then
+    mkdir -p "$root$fw"
+    cp -a "$fw/." "$root$fw/"
+fi
+# Use a private mount namespace so temporary mounts disappear on exit.
+unshare --mount --propagation private bash -eu -s "$root" "$1" "$(uname -r)" <<'DEPLOY'
+for fs in dev sys proc run; do mount --rbind "/$fs" "$1/$fs"; done
+chroot "$1" useradd -m -G wheel "$2"
+chroot "$1" passwd "$2" </dev/tty
+chroot "$1" /usr/local/sbin/romulus-boot "$3"
+DEPLOY
+touch "$root/.autorelabel"
+cat > "$root/boot/start.cfg" <<EOF
+search --no-floppy --fs-uuid --set=root $uuid
+configfile /boot/romulus.cfg
+EOF
+mkdir -p "$esp/EFI/BOOT"
+grub2-mkstandalone -O arm64-efi --locales="" --fonts="" -o "$esp/EFI/BOOT/BOOTAA64.EFI" "boot/grub/grub.cfg=$root/boot/start.cfg"
+sync
+echo 'Deployment complete. Unmount both targets before shutting down.'

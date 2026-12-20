@@ -1,0 +1,183 @@
+import tempfile
+import gzip
+import hashlib
+import io
+import struct
+import zlib
+import unittest
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+from kernel import check, prepare, wifi
+from firmware import verify
+from image import check as check_image
+from windows.prepare_image import decompress, NAME
+
+
+class RomulusTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        self.board = self.d / "x1e80100-microsoft-romulus13.dts"
+        self.board.write_text('/dts-v1/;\n#include "x1e80100-microsoft-romulus.dtsi"\n'
+                              '/ { model = "Elite"; compatible = "microsoft,romulus13", "qcom,x1e80100"; };\n')
+        self.wiring = self.d / "x1e80100-microsoft-romulus.dtsi"
+        self.wiring.write_text('#include "hamoa.dtsi"\n&spi19 { status = "okay"; };\n'
+                               '&remoteproc_adsp { firmware-name = "qcom/x1e80100/microsoft/Romulus/qcadsp8380.mbn"; };\n')
+        (self.d / "Makefile").write_text("")
+
+    def test_prepare(self):
+        old = self.board.read_bytes()
+        prepare.prepare(self.d)
+        prepare.prepare(self.d)
+        body = (self.d / (prepare.TARGET + ".dts")).read_text()
+        self.assertIn('include "x1p64100.dtsi"', body)
+        self.assertEqual(body.count("touchscreen@34"), 1)
+        self.assertIn('interrupts = <38 IRQ_TYPE_LEVEL_LOW>', body)
+        shared = (self.d / "sl7-wiring.dtsi").read_text()
+        self.assertIn("&spi19", shared)
+        self.assertIn("microsoft/qcadsp8380.mbn", shared)
+        self.assertNotIn("hamoa.dtsi", shared)
+        self.assertEqual(self.board.read_bytes(), old)
+        self.assertEqual((self.d / "Makefile").read_text().count(prepare.TARGET), 1)
+        fallback = (self.d / "x1p64100.dtsi").read_text()
+        self.assertEqual(fallback.count("/delete-node/ core3;"), 2)
+        for label in ["cpu7", "cpu11", "cpu_pd7", "cpu_pd11"]:
+            self.assertIn("/delete-node/ &" + label + ";", fallback)
+
+    def test_prefer_native_topology(self):
+        native = self.d / "x1p64100.dtsi"
+        native.write_text("native")
+        prepare.prepare(self.d)
+        self.assertEqual(native.read_text(), "native")
+
+    def test_reject_wrong_panel(self):
+        with self.wiring.open("a") as out:
+            out.write("&spi10 { touchscreen@0 {}; };")
+        with self.assertRaises(ValueError):
+            prepare.prepare(self.d)
+
+    def test_reject_unknown_layout(self):
+        self.wiring.write_text("")
+        with self.assertRaises(ValueError):
+            prepare.prepare(self.d)
+
+    def test_cpu_and_itch_validation(self):
+        names = ["cpu@" + x for x in "0 100 200 300 10000 10100 10200 20000 20100 20200".split()]
+        props = {"compatible": "microsoft,romulus13-x1p64100", "i2c8": "/i2c", "tlmm": "/gpio",
+                 "status": "okay", "phandle": "a", "interrupt-parent": "a",
+                 "reg": "34", "hid-descr-addr": "0", "interrupts": "26 8", "clock-frequency": "400000"}
+
+        def get(path, key, kind="s"):
+            if key == "reg" and path.startswith("/cpus/"):
+                return "0 " + path.split("@")[1]
+            if key == "compatible" and path != "/":
+                return "hid-over-i2c"
+            return props[key]
+
+        check.validate(get, lambda path: names)
+        for extra in [["cpu@10300"], ["cpu@20300"], ["cpu@10300", "cpu@20300"]]:
+            with self.assertRaises(ValueError):
+                check.validate(get, lambda path: names + extra)
+        for prop in ["interrupts", "hid-descr-addr", "clock-frequency", "interrupt-parent", "reg"]:
+            saved = props[prop]
+            props[prop] = "bad"
+            with self.assertRaises(ValueError):
+                check.validate(get, lambda path: names)
+            props[prop] = saved
+
+    def test_wifi_scoping(self):
+        source = ("static int ath12k_core_rfkill_config(struct ath12k_base *ab)\n{\n"
+                  "if (ath12k_acpi_get_disable_rfkill(ab))\nreturn 0;\n}\nab->id.subsystem_device,")
+        output = wifi.adapt(source)
+        self.assertIn('of_machine_is_compatible("microsoft,romulus13-x1p64100")', output)
+        self.assertIn("sl7_bdf_3378 && ath12k_sl7_target(ab)", output)
+        self.assertIn("sl7_skip_rfkill && ath12k_sl7_target(ab)", output)
+        with self.assertRaises(ValueError):
+            wifi.adapt(output)
+
+    def test_bad_image(self):
+        path = self.d / "image"
+        path.write_bytes(bytes(4096))
+        with self.assertRaises(ValueError):
+            check_image(path)
+
+    def test_split_stream(self):
+        data = b"example payload" * 500000
+        compressed = gzip.compress(data)
+        (self.d / "SHA256SUMS").write_text(hashlib.sha256(compressed).hexdigest() + "  " + NAME)
+        middle = len(compressed) // 2
+        (self.d / (NAME + ".part-00")).write_bytes(compressed[:middle])
+        (self.d / (NAME + ".part-01")).write_bytes(compressed[middle:])
+        output = io.BytesIO()
+        decompress(self.d, output)
+        self.assertEqual(output.getvalue(), data)
+        (self.d / (NAME + ".part-01")).write_bytes(compressed[middle:-1])
+        with self.assertRaises(ValueError):
+            decompress(self.d, io.BytesIO())
+
+    def test_gpt_and_fat(self):
+        # A sparse synthetic disk containing just the fields read by the verifier.
+        path = self.d / "test.img"
+        size = 800 * 1024**2
+        table = bytearray(16384)
+        struct.pack_into("<QQ", table, 32, 2048, 1574911)
+        struct.pack_into("<QQ", table, 160, 1574912, size // 512 - 2049)
+        with path.open("wb") as disk:
+            def put(offset, data):
+                disk.seek(offset)
+                disk.write(data)
+            for loc, pos in [(512, 2), (size - 512, size // 512 - 33)]:
+                header = bytearray(512)
+                header[:8] = b"EFI PART"
+                struct.pack_into("<I", header, 12, 92)
+                struct.pack_into("<QIII", header, 72, pos, 128, 128, zlib.crc32(table))
+                struct.pack_into("<I", header, 16, zlib.crc32(header[:92]))
+                put(loc, header)
+                put(pos * 512, table)
+            base = 1048576
+            put(base + 11, struct.pack("<HBHB", 512, 8, 32, 2))
+            put(base + 36, struct.pack("<I", 1536))
+            put(base + 44, struct.pack("<I", 2))
+            put(base + 71, b"SL7EFI     ")
+            fat = base + 32 * 512
+            put(fat + 12, struct.pack("<12288I", *range(4, 12291), 0x0fffffff))
+            root = fat + 3072 * 512
+            put(root, b"SL7FW   CPI")
+            put(root + 26, struct.pack("<HI", 3, 48 * 1024**2))
+            put(root + 4096, b"070701")
+            sb = 1574912 * 512 + 1024
+            put(sb + 56, b"\x53\xef")
+            put(sb + 120, b"SL7LIVE")
+        check_image(path)
+        with path.open("r+b") as disk:
+            disk.seek(fat + 12)
+            disk.write(bytes(4))
+        with self.assertRaises(ValueError):
+            check_image(path)
+
+    def test_cost_controls(self):
+        workflow = (ROOT / ".github/workflows/romulus.yml").read_text()
+        self.assertIn("github.event.repository.private == false", workflow)
+        self.assertIn("runs-on: ubuntu-24.04-arm", workflow)
+        for word in ["upload-artifact", "actions/cache", "push:", "schedule:", "pull_request:"]:
+            self.assertNotIn(word, workflow)
+
+    @unittest.skipUnless((ROOT / "private/romulus.cpio").is_file(), "Local firmware only")
+    def test_export_and_tamper(self):
+        private = ROOT / "private"
+        verify(private)
+        (self.d / "manifest.csv").write_bytes((private / "manifest.csv").read_bytes())
+        copy = bytearray((private / "romulus.cpio").read_bytes())
+        copy[len(copy) // 2] ^= 1
+        (self.d / "romulus.cpio").write_bytes(copy)
+        with self.assertRaises(ValueError):
+            verify(self.d)
+
+
+if __name__ == "__main__":
+    unittest.main()

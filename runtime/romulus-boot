@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Rebuild only this board's entry. Keep older versioned files available for rollback.
+set -euo pipefail
+k=${1:?Supply the installed kernel release}
+[[ $k =~ ^[a-zA-Z0-9._+-]+$ && $k == *-sl7-* && -f /etc/romulus-installed ]]
+rootid=$(cat /etc/romulus-installed)
+[[ $rootid =~ ^[a-fA-F0-9-]{36}$ ]]
+dir=/usr/lib/modules/$k
+dt=x1p64100-microsoft-romulus13.dtb
+test -s "$dir/$dt"
+test -s "$dir/vmlinuz"
+depmod -a "$k"
+dracut --no-hostonly --force --omit 'dmsquash-live' "/boot/initramfs-$k.tmp" "$k"
+mv "/boot/initramfs-$k.tmp" "/boot/initramfs-$k.img"
+entry() {
+    local v=$1
+    [[ $v =~ ^[a-zA-Z0-9._+-]+$ && $v == *-sl7-* ]] || return 0
+    local base=/usr/lib/modules/$v
+    [[ -s $base/vmlinuz && -s $base/$dt && -s /boot/initramfs-$v.img ]] || return 0
+    cat <<EOF
+menuentry 'Fedora Romulus $v' {
+    search --no-floppy --fs-uuid --set=root $rootid
+    linux $base/vmlinuz root=UUID=$rootid ro rootwait acpi=off
+    devicetree $base/$dt
+    initrd /boot/initramfs-$v.img
+}
+EOF
+}
+{
+    echo 'set timeout=6'
+    entry "$k"
+    for old in /usr/lib/modules/*-sl7-*; do
+        [[ $old == "$dir" ]] || entry "${old##*/}"
+    done
+} >/boot/romulus.cfg.new
+grub2-script-check /boot/romulus.cfg.new
+mv /boot/romulus.cfg.new /boot/romulus.cfg
+restorecon -RF /boot/romulus.cfg "/boot/initramfs-$k.img" || true

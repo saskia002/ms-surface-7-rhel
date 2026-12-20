@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// ITCH variant only. Wiring from Jizhou Tong's September 2026 v2 report.
+&i2c8 {
+    status = "okay";
+    clock-frequency = <400000>;
+
+    touchscreen@34 {
+        reg = <0x34>;
+        compatible = "hid-over-i2c";
+        interrupt-parent = <&tlmm>;
+        interrupts = <38 IRQ_TYPE_LEVEL_LOW>;
+        hid-descr-addr = <0>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&sl7_itch_irq>;
+    };
+};
+
+&tlmm {
+    sl7_itch_irq: touchscreen-irq-state {
+        function = "gpio";
+        pins = "gpio38";
+        bias-pull-up;
+    };
+};

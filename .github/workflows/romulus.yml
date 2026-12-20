@@ -1,0 +1,56 @@
+name: Fedora 45 Romulus13
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Save split image and RPMs in a new unpublished draft release
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: romulus-manual
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.repository.private == false && github.repository == 'saskia002/ms-surface-7-rhel' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate source and public build boundary
+        run: |
+          set -euo pipefail
+          for script in build.sh build/*.sh runtime/92romulus/*.sh runtime/romulus-{install,check,live,boot}; do
+            bash -n "$script"
+          done
+          python3 -m unittest discover -s tests -v
+          if git ls-files | grep -Ei '(^private/|\.(elf|mbn|jsn|tlv|bin|cpio|zip|img|rpm)$)'; then exit 1; fi
+          df -h .
+      - name: Build and verify
+        run: bash build.sh
+      - name: Save to draft release only when requested
+        if: inputs.draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          # Refuse to upload unexpected symlinks or oversized outputs.
+          for f in romulus-f45.img.gz aarch64/*.rpm sources.txt kernel.config board.dts packages.txt SHA256SUMS; do
+            [[ -f $f && ! -L $f ]]
+          done
+          [[ $(stat -c %s romulus-f45.img.gz) -lt 8589934592 ]]
+          sha256sum -c SHA256SUMS
+          split -d -b 1500M romulus-f45.img.gz romulus-f45.img.gz.part-
+          for f in romulus-f45.img.gz.part-* aarch64/*.rpm sources.txt kernel.config board.dts packages.txt SHA256SUMS; do
+            [[ $(stat -c %s "$f") -lt 2147483648 ]]
+          done
+          gh release create "romulus-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --draft --target "$GITHUB_SHA" --title "Experimental Romulus13 $GITHUB_RUN_ID" \
+            --notes "Unverified development build. Keep private pending hardware testing and license review." \
+            romulus-f45.img.gz.part-* aarch64/*.rpm sources.txt kernel.config board.dts packages.txt SHA256SUMS

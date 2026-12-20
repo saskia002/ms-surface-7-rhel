@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+grep -qw 'rd.romulus.live=1' /proc/cmdline
+[[ $(findmnt -no FSTYPE /) == overlay && ! -e /etc/romulus-installed ]]
+id liveuser &>/dev/null || useradd -m -G wheel liveuser
+install -m440 /dev/null /etc/sudoers.d/90-romulus
+echo 'liveuser ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/90-romulus
+printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=liveuser\n' > /etc/gdm/custom.conf
+install -d -o liveuser -g liveuser /home/liveuser/.config
+touch /home/liveuser/.config/gnome-initial-setup-done
+restorecon -RF /home/liveuser /etc/sudoers.d /etc/gdm
+systemctl mask --runtime sleep.target suspend.target hibernate.target
+udevadm trigger --action=add --subsystem-match=hidraw

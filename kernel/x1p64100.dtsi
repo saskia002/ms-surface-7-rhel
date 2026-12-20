@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Hamoa fallback for ELLX before the ten-core SoC include landed.
+#include "hamoa.dtsi"
+
+/delete-node/ &cpu7;
+/delete-node/ &cpu11;
+/delete-node/ &cpu_pd7;
+/delete-node/ &cpu_pd11;
+
+/ {
+    cpus {
+        cpu-map {
+            cluster1 {
+                /delete-node/ core3;
+            };
+            cluster2 {
+                /delete-node/ core3;
+            };
+        };
+    };
+};

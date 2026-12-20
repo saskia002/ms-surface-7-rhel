@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare a temporary Surface Workstation live session
+ConditionKernelCommandLine=rd.romulus.live=1
+ConditionPathExists=!/etc/romulus-installed
+After=local-fs.target systemd-sysusers.service
+Before=display-manager.service getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/romulus-live
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

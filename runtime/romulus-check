@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Read-only. Review logs for identifiers before sharing them.
+set -u
+echo "Kernel $(uname -r), online CPUs $(cat /sys/devices/system/cpu/online)"
+tr '\0' '\n' </proc/device-tree/compatible
+for p in /sys/bus/{surface_aggregator,serial,spi,i2c,hid,sdw}/devices/*/driver; do
+    [[ -L $p ]] && echo "$p -> $(basename "$(readlink "$p")")"
+done
+grep '^N:' /proc/bus/input/devices
+systemctl --no-pager list-units 'iptsd*' 'romulus*'
+for f in /sys/class/{power_supply/*/{type,status,capacity},backlight/*/brightness,thermal/thermal_zone*/{type,temp},remoteproc/*/state,drm/*/status,rtc/*/name} /sys/power/mem_sleep; do
+    [[ -r $f ]] && echo "$f $(cat "$f")"
+done
+lsblk -o NAME,TYPE,SIZE,FSTYPE
+lspci -nnk
+lsusb
+rfkill list
+for f in /sys/module/ath12k/parameters/sl7_*; do
+    [[ -r $f ]] && echo "$f $(cat "$f")"
+done
+for f in /usr/lib/firmware/ath12k/WCN7850/hw2.0/board-2.bin*; do
+    [[ -e $f ]] || continue
+    echo "WCN7850 PCI board entries in $f"
+    case "$f" in
+        *.zst) zstdcat "$f" ;;
+        *.xz) xzcat "$f" ;;
+        *) cat "$f" ;;
+    esac | grep -aoE 'bus=pci,vendor=17cb,device=1107,subsystem-vendor=17cb,subsystem-device=(1107|3378),qmi-chip-id=2,qmi-board-id=255' || true
+done
+nmcli -f DEVICE,TYPE,STATE device
+wpctl status
+cam -l
+v4l2-ctl --list-devices
+vulkaninfo --summary
+glxinfo -B
+journalctl -k -b --no-pager | grep -Ei 'firmware|ath12k|board-2|rfkill|ssam|surface|hid|qcom|camss|ov02|adreno|soundwire|gpi dma' || true
