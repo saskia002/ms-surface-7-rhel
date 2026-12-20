@@ -51,9 +51,18 @@ grep -Ei 'spi.hid|hid.over.spi|touchpad|aggregator|ov02c10|firmware-name' "$repo
 for node in 'microsoft,surface-sam' 'qcom,geni-spi-qspi' 'hid-over-spi' 'ovti,ov02c10' 'qcom,wcn7850-bt'; do
     grep -Fq "$node" "$repo/out/board.dts" || exit 1
 done
-make -j"${JOBS:-$(nproc)}" Image modules
 krel=$(make -s kernelrelease)
 [[ $krel =~ ^[a-zA-Z0-9.+_-]+$ ]]
+# Validate the exact same RPM macros before compiling the kernel and modules.
+rpm_args=(
+    --define "_topdir $repo/work/rpm" --define "_rpmdir $repo/out"
+    --define "stage $repo/work/modules" --define "krel $krel"
+    --define "pkgver ${krel//-/.}" "$repo/kernel/sl7.spec"
+)
+echo "Checking kernel RPM metadata for $krel"
+rpmspec --parse "${rpm_args[@]}" > /dev/null
+make -j"${JOBS:-$(nproc)}" Image modules
+[[ $(make -s kernelrelease) == "$krel" ]] || { echo "Kernel release changed during build"; exit 1; }
 make INSTALL_MOD_PATH="$repo/work/modules/usr" INSTALL_MOD_STRIP=1 modules_install
 dir="$repo/work/modules/usr/lib/modules/$krel"
 test -s "$dir/kernel/drivers/hid/spi-hid/spi-hid.ko"
@@ -62,6 +71,4 @@ install -m644 arch/arm64/boot/Image "$dir/vmlinuz"
 install -m644 "$qcom/$dtb" .config "$dir/"
 echo "$krel" > "$repo/out/release"
 cd "$repo"
-rpmbuild -bb --define "_topdir $repo/work/rpm" --define "_rpmdir $repo/out" \
-    --define "stage $repo/work/modules" --define "krel $krel" \
-    --define "pkgver ${krel//-/.}" kernel/sl7.spec
+rpmbuild -bb "${rpm_args[@]}"

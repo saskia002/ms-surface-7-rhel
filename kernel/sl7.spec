@@ -4,7 +4,8 @@ Release: 1%{?dist}
 Summary: Surface Laptop 7 X Plus kernel, modules and ITCH device tree
 License: GPL-2.0-only
 ExclusiveArch: aarch64
-Provides: kernel-uname-r = %{krel}
+# The full kernel release can contain multiple dashes. Keep it in paths
+# and scriptlets only, never in an RPM versioned dependency.
 Provides: kernel = %{version}-%{release}
 Provides: installonlypkg(kernel)
 Requires(post): kmod

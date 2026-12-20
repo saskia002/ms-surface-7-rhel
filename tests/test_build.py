@@ -160,6 +160,19 @@ class RomulusTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_image(path)
 
+    def test_kernel_rpm_release(self):
+        # This release caused RPM's "double separator" error on the first ARM run.
+        release = "7.3.0-rc3-sl7-557ed1f34d-1.1+"
+        spec = (ROOT / "kernel/sl7.spec").read_text()
+        expanded = spec.replace("%{krel}", release).replace("%{pkgver}", release.replace("-", "."))
+        for line in expanded.splitlines():
+            if line.startswith(("Version:", "Release:", "Provides:", "Requires:")):
+                self.assertNotIn(release, line)
+        self.assertIn("Version: 7.3.0.rc3.sl7.557ed1f34d.1.1+", expanded)
+        self.assertIn("/usr/lib/modules/" + release, expanded)
+        self.assertIn("depmod -a " + release, expanded)
+        self.assertIn("romulus-boot " + release, expanded)
+
     def test_cost_controls(self):
         workflow = (ROOT / ".github/workflows/romulus.yml").read_text()
         self.assertIn("github.event.repository.private == false", workflow)
