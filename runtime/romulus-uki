@@ -28,7 +28,10 @@ profile 3 'Qualcomm recovery' --cmdline="$common $recovery"
     --output="$output"
 # Verify the actual EFI profile order and effective command lines before the
 # live image is packaged or an installed kernel is copied to the ESP.
-"$ukify" inspect --json=short "$output" | python3 -c '
+# Keep the verb and positional filename together for ukify's argument parser.
+# Finish inspection before parsing so an error cannot turn into a JSON traceback.
+"$ukify" --json=short inspect "$output" > "$tmp/uki.json"
+python3 -c '
 import json, sys
 
 uki = json.load(sys.stdin)
@@ -44,4 +47,4 @@ for i, (profile, title, cmdline) in enumerate(zip(profiles, titles, sys.argv[1:]
             or any(s in profile for s in shared)):
         raise SystemExit(f"Incorrect UKI profile @{i}: {metadata!r}, cmdline={actual!r}")
     print(f"Verified UKI profile @{i}: {title}")
-' "$common" "$common $basic" "$common $basic $verbose" "$common $recovery"
+' "$common" "$common $basic" "$common $basic $verbose" "$common $recovery" < "$tmp/uki.json"

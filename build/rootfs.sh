@@ -8,7 +8,7 @@ root=$PWD/work/root
 k=$(cat out/release)
 [[ $k =~ ^[a-zA-Z0-9._+-]+$ && $k == *-sl7-* ]]
 mkdir -p "$root"
-dnf -y --installroot="$root" --releasever=45 --use-host-config \
+time dnf -y --installroot="$root" --releasever=45 --use-host-config --setopt=max_parallel_downloads=10 \
     --setopt=install_weak_deps=False --setopt=keepcache=False \
     --exclude=kernel-core --exclude=kernel-modules\* --exclude=kernel-debug\* \
     install "$PWD"/out/aarch64/*.rpm @core @gnome-desktop @workstation-product \

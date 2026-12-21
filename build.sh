@@ -13,6 +13,6 @@ stage() {
         -v "$PWD/runtime:/src/runtime:ro" -v "$PWD/tests:/src/tests:ro" \
         -e GITHUB_RUN_NUMBER -e GITHUB_RUN_ATTEMPT -w /src "$image" bash -ec "$cmd"
 }
-stage 'bash build/kernel.sh && bash build/iptsd.sh'
-stage 'bash build/rootfs.sh' --cap-add=SYS_ADMIN --security-opt apparmor=unconfined
-stage 'bash build/disk.sh'
+time stage 'time bash build/kernel.sh && time bash build/iptsd.sh'
+time stage 'bash build/rootfs.sh' --cap-add=SYS_ADMIN --security-opt apparmor=unconfined
+time stage 'bash build/disk.sh'

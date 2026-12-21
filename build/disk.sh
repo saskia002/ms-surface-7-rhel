@@ -33,7 +33,8 @@ mkfs.ext4 -q -F -b 4096 -m0 -L SL7LIVE -d work/live \
     -E offset=806354944,nodiscard "$img" "$((size * 256))"
 sgdisk -v "$img"
 python3 tests/image.py "$img"
-xz -6 -T2 -c "$img" > out/romulus-f45.img.xz
+# Most data is already compressed by SquashFS and dracut.
+time xz -1 -T0 -c "$img" > out/romulus-f45.img.xz
 xz -t out/romulus-f45.img.xz
 cd out
 sha256sum romulus-f45.img.xz aarch64/*.rpm > SHA256SUMS

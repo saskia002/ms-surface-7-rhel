@@ -5,9 +5,15 @@ cd "$(dirname "$0")/.."
 repo=$PWD
 [[ $(uname -m) == aarch64 && ! -e work/linux ]]
 mkdir -p out work/modules
-dnf -y install git-core make gcc gcc-c++ bison flex openssl openssl-devel elfutils-libelf-devel \
+dnf -y --setopt=max_parallel_downloads=10 install git-core make gcc gcc-c++ bison flex openssl openssl-devel elfutils-libelf-devel \
     bc python3 perl-core rsync kmod cpio dtc rpm-build findutils diffutils patch tar gzip \
-    dwarves hostname which zstd
+    dwarves hostname which zstd systemd-ukify systemd-boot-unsigned
+# Exercise the real Fedora ukify CLI and profile checks before fetching Linux.
+# The stub is just a small PE payload here. This test image never leaves work/.
+stub=/usr/lib/systemd/boot/efi/linuxaa64.efi.stub
+printf 'preflight\n' > work/test-initrd
+printf '/dts-v1/; / { compatible = "test,preflight"; };\n' | dtc -I dts -O dtb -o work/test.dtb
+bash runtime/romulus-uki "$stub" work/test.dtb work/test-initrd work/test.efi 'root=LABEL=TEST ro'
 bash build/fetch.sh linux
 cd work/linux
 {
@@ -64,9 +70,9 @@ rpm_args=(
 )
 echo "Checking kernel RPM metadata for $krel"
 rpmspec --parse "${rpm_args[@]}" > /dev/null
-make -j"${JOBS:-$(nproc)}" Image modules
+time make -s -j"${JOBS:-$(nproc)}" Image modules
 [[ $(make -s kernelrelease) == "$krel" ]] || { echo "Kernel release changed during build"; exit 1; }
-make INSTALL_MOD_PATH="$repo/work/modules/usr" INSTALL_MOD_STRIP=1 modules_install
+time make -s -j"${JOBS:-$(nproc)}" INSTALL_MOD_PATH="$repo/work/modules/usr" INSTALL_MOD_STRIP=1 modules_install
 dir="$repo/work/modules/usr/lib/modules/$krel"
 test -s "$dir/kernel/drivers/hid/spi-hid/spi-hid.ko"
 test -n "$(modinfo -F signer "$dir/kernel/drivers/hid/spi-hid/spi-hid.ko")"
