@@ -16,13 +16,32 @@ profile() {
     shift 2
     "$ukify" build --profile="TITLE=$title" "$@" --output="$tmp/$index.efi"
 }
-profile 0 'Fedora Workstation'
 profile 1 'Basic graphics' --cmdline="$common $basic"
 profile 2 'Verbose boot' --cmdline="$common $basic $verbose"
 profile 3 'Qualcomm recovery' --cmdline="$common $recovery"
+# ukify 262 creates the main profile itself when joining profiles. Supply its
+# metadata directly so the numbered GRUB entries really select profiles 1–3.
 "$ukify" build --linux="$image" --devicetree="$dtb" --initrd="$initrd" \
     --cmdline="$common" --os-release=@/etc/os-release \
-    --join-profile="$tmp/0.efi" --join-profile="$tmp/1.efi" \
+    --profile=$'ID=main\nTITLE=Fedora Workstation' --join-profile="$tmp/1.efi" \
     --join-profile="$tmp/2.efi" --join-profile="$tmp/3.efi" \
     --output="$output"
-"$ukify" inspect "$output"
+# Verify the actual EFI profile order and effective command lines before the
+# live image is packaged or an installed kernel is copied to the ESP.
+"$ukify" inspect --json=short "$output" | python3 -c '
+import json, sys
+
+uki = json.load(sys.stdin)
+profiles = uki.get("_profiles", [])
+titles = ("Fedora Workstation", "Basic graphics", "Verbose boot", "Qualcomm recovery")
+shared = (".linux", ".dtb", ".initrd")
+if len(profiles) != len(titles) or any(s not in uki for s in shared):
+    raise SystemExit("UKI must contain four profiles with a shared kernel, DTB and initrd")
+for i, (profile, title, cmdline) in enumerate(zip(profiles, titles, sys.argv[1:])):
+    metadata = profile[".profile"]["text"].rstrip("\0\n").splitlines()
+    actual = profile.get(".cmdline", uki[".cmdline"])["text"].rstrip("\0\n")
+    if ("TITLE=" + title not in metadata or actual != cmdline
+            or any(s in profile for s in shared)):
+        raise SystemExit(f"Incorrect UKI profile @{i}: {metadata!r}, cmdline={actual!r}")
+    print(f"Verified UKI profile @{i}: {title}")
+' "$common" "$common $basic" "$common $basic $verbose" "$common $recovery"

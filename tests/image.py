@@ -33,8 +33,10 @@ def uki_slot(read, base, size):
     for required in (b".linux", b".dtb", b".sbat", b".cmdline", b".initrd"):
         if required not in sections:
             raise ValueError(f"Missing UKI section {required!r}")
-    if len(sections[b".initrd"]) != 1 or len(sections.get(b".profile", [])) != 4:
-        raise ValueError("Unexpected UKI profiles/initrd")
+    initrds = len(sections[b".initrd"])
+    profiles = len(sections.get(b".profile", []))
+    if initrds != 1 or profiles != 4:
+        raise ValueError(f"Expected four UKI profiles and one initrd, found {profiles} and {initrds}")
     virtual, raw, offset = sections[b".initrd"][0]
     if not CAPACITY < virtual <= raw or offset % 4 or virtual % 4:
         raise ValueError("Invalid UKI firmware reservation")

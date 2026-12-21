@@ -210,6 +210,14 @@ class RomulusTests(unittest.TestCase):
             struct.pack_into("<IIII", header, entry + 8, size, 0, size, start)
         read = lambda offset, length: bytes(header[offset:offset + length])
         self.assertEqual(uki_slot(read, 0, image_size), (5120, CAPACITY))
+        # ukify 262 can insert a main profile automatically: a separate
+        # joined default profile would shift every GRUB profile number by one.
+        extra = table + len(names) * 40
+        header[extra:extra + 40] = header[table + 4 * 40:table + 5 * 40]
+        struct.pack_into("<H", header, 70, len(names) + 1)
+        with self.assertRaisesRegex(ValueError, "found 5 and 1"):
+            uki_slot(read, 0, image_size)
+        struct.pack_into("<H", header, 70, len(names))
         # Do not accept signed templates, a wrong architecture, duplicate
         # initrds or a section that would extend past the FAT file.
         for index, value in [(68, b"\x64\x86"), (88 + 144, b"\x01"),
@@ -258,6 +266,9 @@ class RomulusTests(unittest.TestCase):
             self.assertIn(f"chainloader /ROMULUS.EFI @{profile}", config)
         self.assertIn("chainloader /EFI/BOOT/mmaa64.efi", config)
         builder = (ROOT / "runtime/romulus-uki").read_text()
+        self.assertIn("--profile=$'ID=main\\nTITLE=Fedora Workstation'", builder)
+        self.assertNotIn('profile 0 ', builder)
+        self.assertEqual(builder.count('--join-profile='), 3)
         for parameter in ("clk_ignore_unused", "pd_ignore_unused", "plymouth.enable=0",
                           "rd.driver.blacklist=msm", "module_blacklist=msm,qcom_q6v5_pas",
                           "systemd.unit=multi-user.target"):
