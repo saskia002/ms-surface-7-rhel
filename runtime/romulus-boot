@@ -9,30 +9,67 @@ dir=/usr/lib/modules/$k
 dt=x1p64100-microsoft-romulus13.dtb
 test -s "$dir/$dt"
 test -s "$dir/vmlinuz"
+mountpoint -q /boot/efi
+espid=$(findmnt -no UUID /boot/efi)
+[[ $espid =~ ^[a-fA-F0-9]{4}-[a-fA-F0-9]{4}$ ]]
+esp=/boot/efi
+mkdir -p "$esp/EFI/"{BOOT,fedora,romulus}
+tmp=$(mktemp -d /boot/.romulus.XXXXXXXX)
+trap 'rm -rf -- "$tmp"' EXIT
 depmod -a "$k"
-dracut --no-hostonly --force --omit 'dmsquash-live' "/boot/initramfs-$k.tmp" "$k"
-mv "/boot/initramfs-$k.tmp" "/boot/initramfs-$k.img"
+dracut --no-hostonly --force --omit 'dmsquash-live' "$tmp/initrd.img" "$k"
+/usr/local/sbin/romulus-uki "$dir/vmlinuz" "$dir/$dt" "$tmp/initrd.img" \
+    "$tmp/kernel.efi" "root=UUID=$rootid ro"
+install -m644 "$tmp/kernel.efi" "$esp/EFI/romulus/$k.efi.new"
+mv "$esp/EFI/romulus/$k.efi.new" "$esp/EFI/romulus/$k.efi"
 entry() {
     local v=$1
     [[ $v =~ ^[a-zA-Z0-9._+-]+$ && $v == *-sl7-* ]] || return 0
-    local base=/usr/lib/modules/$v
-    [[ -s $base/vmlinuz && -s $base/$dt && -s /boot/initramfs-$v.img ]] || return 0
+    [[ -s "$esp/EFI/romulus/$v.efi" && -d /usr/lib/modules/$v ]] || return 0
     cat <<EOF
 menuentry 'Fedora Romulus $v' {
-    search --no-floppy --fs-uuid --set=root $rootid
-    linux $base/vmlinuz root=UUID=$rootid ro rootwait acpi=off
-    devicetree $base/$dt
-    initrd /boot/initramfs-$v.img
+    chainloader /EFI/romulus/$v.efi
+}
+menuentry 'Basic graphics $v' {
+    chainloader /EFI/romulus/$v.efi @1
+}
+menuentry 'Verbose boot $v' {
+    chainloader /EFI/romulus/$v.efi @2
+}
+menuentry 'Qualcomm recovery $v' {
+    chainloader /EFI/romulus/$v.efi @3
 }
 EOF
 }
 {
-    echo 'set timeout=6'
+    echo 'set timeout_style=menu'
+    echo 'set timeout=10'
+    echo 'set default=0'
+    echo 'terminal_input console'
+    echo 'terminal_output console'
+    echo "search --no-floppy --fs-uuid --set=root $espid"
     entry "$k"
     for old in /usr/lib/modules/*-sl7-*; do
         [[ $old == "$dir" ]] || entry "${old##*/}"
     done
-} >/boot/romulus.cfg.new
-grub2-script-check /boot/romulus.cfg.new
-mv /boot/romulus.cfg.new /boot/romulus.cfg
-restorecon -RF /boot/romulus.cfg "/boot/initramfs-$k.img" || true
+    echo "menuentry 'Secure Boot | Enroll installed kernel in MokManager' {"
+    echo '    chainloader /EFI/BOOT/mmaa64.efi'
+    echo '}'
+} >"$tmp/grub.cfg"
+grub2-script-check "$tmp/grub.cfg"
+for location in BOOT fedora; do
+    install -m644 "$tmp/grub.cfg" "$esp/EFI/$location/grub.cfg.new"
+    mv "$esp/EFI/$location/grub.cfg.new" "$esp/EFI/$location/grub.cfg"
+done
+# Keep the fallback path in step with updates of the distribution-signed
+# loaders in EFI/fedora. No locally built GRUB executable is installed.
+for binary in shimaa64.efi grubaa64.efi mmaa64.efi; do
+    test -s "$esp/EFI/fedora/$binary"
+    target=$binary
+    [[ $binary != shimaa64.efi ]] || target=BOOTAA64.EFI
+    install -m644 "$esp/EFI/fedora/$binary" "$esp/EFI/BOOT/$target.new"
+    mv "$esp/EFI/BOOT/$target.new" "$esp/EFI/BOOT/$target"
+done
+install -m644 "$tmp/grub.cfg" /boot/romulus.cfg
+restorecon -F /boot/romulus.cfg || true
+echo "UKI ready: /EFI/romulus/$k.efi. Enroll its new hash in MokManager if using Secure Boot."

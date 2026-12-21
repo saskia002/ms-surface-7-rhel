@@ -2,19 +2,24 @@
 # File-only GPT assembly. No loop devices, host block devices or firmware calls.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dnf -y install gdisk dosfstools e2fsprogs mtools xz file python3 cpio
+dnf -y install gdisk dosfstools e2fsprogs mtools xz file python3 sbsigntools
 mkdir -p work/live/LiveOS
 mv out/squashfs.img work/live/LiveOS/
-file out/BOOTAA64.EFI | grep -Ei 'aarch64|arm64'
+for binary in BOOTAA64.EFI grubaa64.efi mmaa64.efi ROMULUS.EFI; do
+    file "out/$binary" | grep -Ei 'aarch64|arm64'
+done
+for binary in BOOTAA64.EFI grubaa64.efi mmaa64.efi; do
+    sbverify --list "out/$binary" | grep -i 'signature 1'
+done
 truncate -s 768M work/esp.fat
 mkfs.fat -F32 -n SL7EFI work/esp.fat
-# Allocate the first contiguous file before copying anything else.
-cpio -o -H newc </dev/null > work/romulus.cpio
-truncate -s 48M work/romulus.cpio
-mcopy -i work/esp.fat work/romulus.cpio ::SL7FW.CPI
-mmd -i work/esp.fat ::EFI ::EFI/BOOT
-mcopy -i work/esp.fat out/BOOTAA64.EFI ::EFI/BOOT/
-mcopy -i work/esp.fat out/Image out/initrd.img out/x1p64100-microsoft-romulus13.dtb ::/
+# Allocate the UKI contiguously before copying anything else so that the
+# Windows personalizer can locate its reserved initrd archive without mounting.
+mcopy -i work/esp.fat out/ROMULUS.EFI ::ROMULUS.EFI
+mmd -i work/esp.fat ::EFI ::EFI/BOOT ::EFI/fedora
+mcopy -i work/esp.fat out/BOOTAA64.EFI out/grubaa64.efi out/mmaa64.efi ::EFI/BOOT/
+mcopy -i work/esp.fat build/live.cfg ::EFI/BOOT/grub.cfg
+mcopy -i work/esp.fat build/live.cfg ::EFI/fedora/grub.cfg
 mdir -i work/esp.fat ::EFI/BOOT
 fsck.fat -n work/esp.fat
 size=$(( $(stat -c %s work/live/LiveOS/squashfs.img) / 1048576 + 384 ))

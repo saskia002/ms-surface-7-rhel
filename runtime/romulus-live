@@ -10,4 +10,11 @@ install -d -o liveuser -g liveuser /home/liveuser/.config
 touch /home/liveuser/.config/gnome-initial-setup-done
 restorecon -RF /home/liveuser /etc/sudoers.d /etc/gdm
 systemctl mask --runtime sleep.target suspend.target hibernate.target
+if grep -qw 'systemd.unit=multi-user.target' /proc/cmdline; then
+    # Text-only recovery must be usable without GDM or a live-user password.
+    mkdir -p /run/systemd/system/getty@tty1.service.d
+    printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin liveuser --noclear %%I $TERM\n' \
+        >/run/systemd/system/getty@tty1.service.d/romulus.conf
+    systemctl daemon-reload
+fi
 udevadm trigger --action=add --subsystem-match=hidraw

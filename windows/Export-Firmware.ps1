@@ -27,7 +27,13 @@ $selected = foreach ($group in $groups.Keys) {
     }
     $driver = $choices | Sort-Object Date,Version,Path -Descending | Select-Object -First 1
     if (!$driver) { throw "Missing driver $group" }
-    foreach ($name in $groups[$group]) {
+    $names = @($groups[$group])
+    # The Iris video decoder uses this firmware on newer kernels. Older Windows
+    # GPU packages may not contain it, so do not prevent display/DSP export.
+    if ($group -eq 'qcdx8380' -and (Test-Path -LiteralPath (Join-Path $driver.Path 'qcvss8380.mbn') -PathType Leaf)) {
+        $names += 'qcvss8380.mbn'
+    }
+    foreach ($name in $names) {
         $file = Get-Item -LiteralPath (Join-Path $driver.Path $name)
         if (!$file.Length -or $file.Length -gt 64MB) { throw "Invalid size for $name" }
         [pscustomobject]@{Name=$name; Driver=$group; Version=$driver.Version.ToString()

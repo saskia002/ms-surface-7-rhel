@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Construct a single ARM64 UKI with fixed, independently selectable boot profiles.
+set -euo pipefail
+[[ $# == 5 ]]
+image=$1 dtb=$2 initrd=$3 output=$4 rootargs=$5
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+ukify=$(command -v ukify || echo /usr/lib/systemd/ukify)
+test -x "$ukify"
+common="$rootargs acpi=off rootwait clk_ignore_unused pd_ignore_unused console=tty0 rd.plymouth=0 plymouth.enable=0 loglevel=6 lockdown=integrity"
+basic='nomodeset module_blacklist=msm rd.driver.blacklist=msm modprobe.blacklist=msm'
+verbose='earlycon=efifb loglevel=7 ignore_loglevel rd.debug systemd.show_status=1 systemd.unit=multi-user.target'
+recovery="$verbose module_blacklist=msm,qcom_q6v5_pas nomodeset rd.driver.blacklist=msm,qcom_q6v5_pas modprobe.blacklist=msm,qcom_q6v5_pas"
+profile() {
+    local index=$1 title=$2
+    shift 2
+    "$ukify" build --profile="TITLE=$title" "$@" --output="$tmp/$index.efi"
+}
+profile 0 'Fedora Workstation'
+profile 1 'Basic graphics' --cmdline="$common $basic"
+profile 2 'Verbose boot' --cmdline="$common $basic $verbose"
+profile 3 'Qualcomm recovery' --cmdline="$common $recovery"
+"$ukify" build --linux="$image" --devicetree="$dtb" --initrd="$initrd" \
+    --cmdline="$common" --os-release=@/etc/os-release \
+    --join-profile="$tmp/0.efi" --join-profile="$tmp/1.efi" \
+    --join-profile="$tmp/2.efi" --join-profile="$tmp/3.efi" \
+    --output="$output"
+"$ukify" inspect "$output"

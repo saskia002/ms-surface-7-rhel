@@ -7,12 +7,13 @@ from pathlib import Path
 PREFIX = "usr/lib/firmware/updates/qcom/x1e80100/microsoft"
 FILES = set("qcadsp8380.mbn qccdsp8380.mbn qcdxkmsuc8380.mbn adsp_dtbs.elf cdsp_dtbs.elf "
             "adspr.jsn adsps.jsn adspua.jsn battmgr.jsn cdspr.jsn".split())
+OPTIONAL = {"qcvss8380.mbn"}
 
 
 def verify(directory):
     with (directory / "manifest.csv").open(encoding="utf-8-sig") as file:
         hashes = {row["Name"]: row["SHA256"].lower() for row in csv.DictReader(file)}
-    if set(hashes) != FILES:
+    if not FILES <= set(hashes) <= FILES | OPTIONAL:
         raise ValueError("Unexpected firmware manifest")
     data = (directory / "romulus.cpio").read_bytes()
     pos = 0
@@ -44,4 +45,4 @@ def verify(directory):
 
 if __name__ == "__main__":
     verify(Path(sys.argv[1]))
-    print("All 10 firmware files verified")
+    print("All required firmware files verified")

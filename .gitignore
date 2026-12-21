@@ -4,6 +4,7 @@
 __pycache__/
 *.mbn
 *.elf
+*.efi
 *.jsn
 *.bin
 *.tlv

@@ -25,11 +25,11 @@ jobs:
       - name: Validate source and public build boundary
         run: |
           set -euo pipefail
-          for script in build.sh build/*.sh runtime/92romulus/*.sh runtime/romulus-{install,check,live,boot}; do
+          for script in build.sh build/*.sh runtime/92romulus/*.sh runtime/romulus-{install,check,live,boot,uki}; do
             bash -n "$script"
           done
           python3 -m unittest discover -s tests -v
-          if git ls-files | grep -Ei '(^private/|\.(elf|mbn|jsn|tlv|bin|cpio|zip|img|rpm)$)'; then exit 1; fi
+          if git ls-files | grep -Ei '(^private/|\.(efi|elf|mbn|jsn|tlv|bin|cpio|zip|img|rpm)$)'; then exit 1; fi
           df -h .
       - name: Build and verify
         run: bash build.sh

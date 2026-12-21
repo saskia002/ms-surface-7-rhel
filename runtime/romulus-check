@@ -2,6 +2,9 @@
 # Read-only. Review logs for identifiers before sharing them.
 set -u
 echo "Kernel $(uname -r), online CPUs $(cat /sys/devices/system/cpu/online)"
+cat /proc/cmdline
+mokutil --sb-state || true
+cat /sys/kernel/security/lockdown 2>/dev/null || true
 tr '\0' '\n' </proc/device-tree/compatible
 for p in /sys/bus/{surface_aggregator,serial,spi,i2c,hid,sdw}/devices/*/driver; do
     [[ -L $p ]] && echo "$p -> $(basename "$(readlink "$p")")"

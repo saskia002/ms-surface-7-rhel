@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from kernel import check, prepare, wifi
 from firmware import verify
-from image import check as check_image
+from image import check as check_image, uki_slot, slot, CAPACITY
 from windows.prepare_image import decompress, NAME, LEGACY
 
 
@@ -55,6 +55,14 @@ class RomulusTests(unittest.TestCase):
         native.write_text("native")
         prepare.prepare(self.d)
         self.assertEqual(native.read_text(), "native")
+
+    def test_normalize_firmware_in_board_override(self):
+        with self.board.open("a") as out:
+            out.write('&iris { firmware-name = "qcom/x1e80100/microsoft/Romulus/qcvss8380.mbn"; };\n')
+        prepare.prepare(self.d)
+        tree = (self.d / (prepare.TARGET + ".dts")).read_text()
+        self.assertIn("qcom/x1e80100/microsoft/qcvss8380.mbn", tree)
+        self.assertNotIn("microsoft/Romulus/", tree)
 
     def test_reject_wrong_panel(self):
         with self.wiring.open("a") as out:
@@ -180,6 +188,80 @@ class RomulusTests(unittest.TestCase):
             disk.write(bytes(4))
         with self.assertRaises(ValueError):
             check_image(path)
+
+    def test_uki_firmware_reservation(self):
+        # A synthetic PE32+ UKI with all four profiles and a single initrd.
+        # The large initrd is represented by its section metadata.
+        header = bytearray(1024)
+        header[:2] = b"MZ"
+        struct.pack_into("<I", header, 60, 64)
+        header[64:68] = b"PE\0\0"
+        names = [b".linux", b".dtb", b".sbat", b".cmdline",
+                 b".profile", b".profile", b".profile", b".profile", b".initrd"]
+        struct.pack_into("<HH", header, 68, 0xAA64, len(names))
+        struct.pack_into("<H", header, 84, 240)
+        struct.pack_into("<H", header, 88, 0x20B)
+        table = 88 + 240
+        image_size = 4096 + CAPACITY + 1024
+        for i, name in enumerate(names):
+            entry = table + 40 * i
+            header[entry:entry + len(name)] = name
+            size, start = (CAPACITY + 1024, 4096) if name == b".initrd" else (256, 1024 + i * 256)
+            struct.pack_into("<IIII", header, entry + 8, size, 0, size, start)
+        read = lambda offset, length: bytes(header[offset:offset + length])
+        self.assertEqual(uki_slot(read, 0, image_size), (5120, CAPACITY))
+        # Do not accept signed templates, a wrong architecture, duplicate
+        # initrds or a section that would extend past the FAT file.
+        for index, value in [(68, b"\x64\x86"), (88 + 144, b"\x01"),
+                             (table + 4 * 40, b".initrd\0"), (table + 8 * 40 + 16, b"\xff\xff\xff\xff")]:
+            saved = header[index:index + len(value)]
+            header[index:index + len(value)] = value
+            with self.assertRaises(ValueError):
+                uki_slot(read, 0, image_size)
+            header[index:index + len(value)] = saved
+        # Exercise the actual FAT lookup used by the Windows personalizer.
+        path = self.d / "uki.fat"
+        cluster = 4096
+        fat = 32 * 512
+        data = fat + 3072 * 512
+        start = data + cluster
+        count = (image_size + cluster - 1) // cluster
+        with path.open("w+b") as disk:
+            disk.truncate(start + count * cluster)
+            def put(offset, payload):
+                disk.seek(offset)
+                disk.write(payload)
+            def read(offset, length):
+                disk.seek(offset)
+                return disk.read(length)
+            put(11, struct.pack("<HBHB", 512, 8, 32, 2))
+            put(36, struct.pack("<I", 1536))
+            put(44, struct.pack("<I", 2))
+            put(fat + 12, struct.pack(f"<{count}I", *range(4, 3 + count), 0x0FFFFFFF))
+            put(data, b"ROMULUS EFI")
+            put(data + 26, struct.pack("<HI", 3, image_size))
+            put(start, header)
+            offset, size = slot(read, 0)
+            self.assertEqual((offset, size), (start + 5120, CAPACITY))
+            put(offset, b"070701")
+            self.assertEqual(read(offset, 6), b"070701")
+            put(fat + 12, struct.pack("<I", 99))
+            with self.assertRaises(ValueError):
+                slot(read, 0)
+
+    def test_grub_uses_uki_profiles(self):
+        config = (ROOT / "build/live.cfg").read_text()
+        self.assertNotIn("devicetree ", config)
+        self.assertNotIn("initrd ", config)
+        self.assertEqual(config.count("chainloader /ROMULUS.EFI"), 4)
+        for profile in (1, 2, 3):
+            self.assertIn(f"chainloader /ROMULUS.EFI @{profile}", config)
+        self.assertIn("chainloader /EFI/BOOT/mmaa64.efi", config)
+        builder = (ROOT / "runtime/romulus-uki").read_text()
+        for parameter in ("clk_ignore_unused", "pd_ignore_unused", "plymouth.enable=0",
+                          "rd.driver.blacklist=msm", "module_blacklist=msm,qcom_q6v5_pas",
+                          "systemd.unit=multi-user.target"):
+            self.assertIn(parameter, builder)
 
     def test_kernel_rpm_release(self):
         # This release caused RPM's "double separator" error on the first ARM run.

@@ -19,6 +19,7 @@ def prepare(directory):
     wiring = (directory / match[1]).read_text()
     # Match the Windows export and keep the case-sensitive firmware lookup uniform.
     wiring = wiring.replace("qcom/x1e80100/microsoft/Romulus/", "qcom/x1e80100/microsoft/")
+    elite = elite.replace("qcom/x1e80100/microsoft/Romulus/", "qcom/x1e80100/microsoft/")
     if len(SOC.findall(wiring + "\n" + elite)) != 1:
         raise ValueError("Unexpected topology includes")
     # Keep downstream 13-inch overrides, including the SPI controller.

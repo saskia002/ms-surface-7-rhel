@@ -32,24 +32,25 @@ unsquashfs -f -d "$root" "$source_image"
 mkdir -p "$root/boot/efi"
 printf 'UUID=%s / ext4 defaults 0 1\nUUID=%s /boot/efi vfat umask=0077 0 2\n' "$uuid" "$fat" > "$root/etc/fstab"
 echo "$uuid" > "$root/etc/romulus-installed"
+mkdir -p "$esp/EFI/"{BOOT,fedora}
+for loader in shimaa64.efi grubaa64.efi mmaa64.efi; do
+    install -m644 "$root/usr/share/romulus/efi/$loader" "$esp/EFI/fedora/$loader"
+    install -m644 "$root/usr/share/romulus/efi/$loader" "$esp/EFI/BOOT/$loader"
+done
+mv "$esp/EFI/BOOT/shimaa64.efi" "$esp/EFI/BOOT/BOOTAA64.EFI"
 fw=/usr/lib/firmware/updates/qcom/x1e80100/microsoft
 if [[ -f $fw/qcadsp8380.mbn ]]; then
     mkdir -p "$root$fw"
     cp -a "$fw/." "$root$fw/"
 fi
 # Use a private mount namespace so temporary mounts disappear on exit.
-unshare --mount --propagation private bash -eu -s "$root" "$1" "$(uname -r)" <<'DEPLOY'
+unshare --mount --propagation private bash -eu -s "$root" "$1" "$(uname -r)" "$esp" <<'DEPLOY'
 for fs in dev sys proc run; do mount --rbind "/$fs" "$1/$fs"; done
+mount --bind "$4" "$1/boot/efi"
 chroot "$1" useradd -m -G wheel "$2"
 chroot "$1" passwd "$2" </dev/tty
 chroot "$1" /usr/local/sbin/romulus-boot "$3"
 DEPLOY
 touch "$root/.autorelabel"
-cat > "$root/boot/start.cfg" <<EOF
-search --no-floppy --fs-uuid --set=root $uuid
-configfile /boot/romulus.cfg
-EOF
-mkdir -p "$esp/EFI/BOOT"
-grub2-mkstandalone -O arm64-efi --locales="" --fonts="" -o "$esp/EFI/BOOT/BOOTAA64.EFI" "boot/grub/grub.cfg=$root/boot/start.cfg"
 sync
 echo 'Deployment complete. Unmount both targets before shutting down.'
